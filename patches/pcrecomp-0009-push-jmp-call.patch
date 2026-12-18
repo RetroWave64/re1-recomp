@@ -1,0 +1,53 @@
+diff --git a/tools/lift/lift32.py b/tools/lift/lift32.py
+index f7f7bff..32717e5 100644
+--- a/tools/lift/lift32.py
++++ b/tools/lift/lift32.py
+@@ -813,9 +813,12 @@ class Lifter:
+         if stops is None or insn.address in stops:
+             self._push_jmp = False   # a ret others branch to returns for them
+         self._insn_flag_width = 32    # only this instruction's _flag_capture narrows it
++        self._push_imm_prev = None if stops is not None and insn.address in stops else getattr(self, '_push_imm_last', None)
+         lines = self._lift_instruction(insn)
+         self._prev_bytes = bytes(insn.bytes)
+         m, ops = insn.mnemonic, insn.operands
++        # `push x` just before, for `push x; jmp y` in _lift_instruction
++        self._push_imm_last = (ops[0].imm if m == 'push' and ops and ops[0].type == X86_OP_IMM else None)
+         # `push x; [mov r, y]; ret` is a jump to x (ole32's delay-load failure
+         # path 7F44C4E7: `push [eax+8]; mov eax, 8; ret` into a `ret 18h` stub
+         # that pops the caller's arguments). Lifted as a return, the stub never
+@@ -1732,6 +1735,23 @@ class Lifter:
+             if (W9X and target and self._push_ret is not None and self.lifted and target in self.lifted
+                     and target not in (self._labels if self._labels is not None else self._body_addrs or ())):
+                 lines.append(f"RECOMP_ITAIL(0x{target:08X}u); RECOMP_ITAIL(0x{self._push_ret:08X}u); return; /* a call returning to the pushed function */ {comment}")
++            elif (not W9X and target and self._push_imm_prev is not None and self._push_imm_prev > insn.address
++                    and target in (self.lifted if self.lifted is not None else getattr(self, 'entries', ()))
++                    and (self._push_imm_prev in (self.lifted if self.lifted is not None else getattr(self, 'entries', ()))
++                         or (self._labels is not None and self._push_imm_prev in self._labels))):
++                # `push x; jmp y` with both ends entries of their own and x ahead is a call to y
++                # returning to x: MSVC's local unwind calls a __finally block in its own function
++                # that way (the eh vector constructor iterator's `push 49CACDh; jmp 49CAA8h` in
++                # Resident Evil, 1996 PC), and the block ends in a bare `ret`. Lifted as a jump,
++                # that `ret` returned from the whole function: its epilogue never ran and the
++                # caller was left with its frame. (A push of the function's own address, an
++                # argument, is behind the jump.)
++                x = self._push_imm_prev
++                lines.append(f"esp += 4; RECOMP_CALL(sub_{target:08X}); RECOMP_FLAGS_IN(); /* a call returning to 0x{x:08X} */ {comment}")
++                if self._labels is not None and x in self._labels:
++                    lines.append(f"goto L_{x:08X};")
++                else:
++                    lines.append(f"RECOMP_FLAGS_OUT(); RECOMP_ITAIL(0x{x:08X}u); return;")
+             elif target and self._labels is not None and target not in self._labels:
+                 # Branch leaves the function: a tail call, or a run of bytes that
+                 # was never really code. Either way there is no label to jump to,
+diff --git a/tools/lift/translator.py b/tools/lift/translator.py
+index d8abef9..394e89d 100644
+--- a/tools/lift/translator.py
++++ b/tools/lift/translator.py
+@@ -93,6 +93,7 @@ def generate_recomp_files(functions: dict, iat_map: dict, output_dir: str,
+     os.makedirs(output_dir, exist_ok=True)
+ 
+     lifter = Lifter(iat_map=iat_map, func_names=func_names or {})
++    lifter.entries = set(functions.keys())   # every function's entry (lift32's `push x; jmp y`)
+ 
+     sorted_funcs = sorted(functions.values(), key=lambda f: f.address)
+     total = len(sorted_funcs)

@@ -1,0 +1,18 @@
+diff --git a/runtime/win32hle/ddraw.c b/runtime/win32hle/ddraw.c
+index 4884e2d..a433800 100644
+--- a/runtime/win32hle/ddraw.c
++++ b/runtime/win32hle/ddraw.c
+@@ -241,7 +241,12 @@ static void dd_CreateSurface(void) {                     /* (this, &DDSURFACEDES
+     int w = primary ? g_mode_w : (int)MEM32(d + 12), h = primary ? g_mode_h : (int)MEM32(d + 8);
+     int bpp = !primary && (fl & DDSD_PIXELFORMAT) ? (int)MEM32(d + 72 + 12) : g_mode_bpp;
+     if (w <= 0 || h <= 0 || w > 8192 || h > 8192) { fprintf(stderr, "[ddraw] CreateSurface %dx%d: no\n", w, h); RET(DDERR_INVALIDPARAMS, 4); }
+-    caps = (caps & ~(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM)) | DDSCAPS_SYSTEMMEMORY;
++    /* All surfaces live in host memory, but a texture says it is in video memory, as on a
++     * DirectX 3 card with its own texture memory: RE1 (1996 PC) asks for its textures in
++     * system memory first, then frees textures and tries again for as long as the one it
++     * made is not "on VRAM", and gives up the 3D device when it never is. */
++    if (caps & 0x1000u) caps = (caps & ~DDSCAPS_SYSTEMMEMORY) | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
++    else caps = (caps & ~(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM)) | DDSCAPS_SYSTEMMEMORY;
+     if (!primary && !(caps & 0x1000u)) caps |= DDSCAPS_OFFSCREENPLAIN;
+     uint32_t o = new_surface(w, h, bpp, primary ? caps | DDSCAPS_VISIBLE | DDSCAPS_FRONTBUFFER : caps, primary);
+     surf_t *s = S(o);

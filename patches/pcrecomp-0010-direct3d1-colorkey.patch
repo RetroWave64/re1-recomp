@@ -1,0 +1,14 @@
+diff --git a/runtime/win32hle/d3d.c b/runtime/win32hle/d3d.c
+index a23c8a4..b3800b0 100644
+--- a/runtime/win32hle/d3d.c
++++ b/runtime/win32hle/d3d.c
+@@ -198,6 +198,9 @@ static uint32_t make_device(uint32_t vt, uint32_t surface) {
+     if (surface) MEM32(surface + 4)++;
+     surf_t *t = hle_dd_surf(surface);
+     if (t && !t->zbuf) d->rs[7] = 0;
++    /* DirectX 3 has no COLORKEYENABLE (41, from DirectX 5): a texture with a source colour key
++     * is always transparent where it matches (Resident Evil 1996 PC's room masks and shadows). */
++    if (vt == g_vt_dev1) d->rs[41] = 1;
+     uint32_t o = new_obj(vt, hle_va(d));
+     d->self = o;
+     if (!hle_d3d_gpu) hle_dd_access_hook = d3d_raster_flush;   /* DirectDraw touching any surface: draw what is queued first */
